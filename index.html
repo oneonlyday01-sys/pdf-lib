@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF Smart Merger (เวอร์ชันปลดล็อก)</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+  <script src="https://unpkg.com/pdf-lib/dist/pdf-lib.min.js"></script>
+  <style>
+    body { 
+      padding: 40px 20px; 
+      background-color: #f0f2f5; 
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+    }
+    .container { 
+      max-width: 700px; 
+      background: white; 
+      padding: 40px; 
+      border-radius: 16px; 
+      box-shadow: 0 10px 30px rgba(0,0,0,0.05); 
+    }
+    .file-drop-area { 
+      border: 2px dashed #0d6efd; 
+      border-radius: 10px; 
+      padding: 40px; 
+      text-align: center; 
+      background-color: #f8f9fa; 
+      cursor: pointer; 
+      transition: all 0.3s ease; 
+      margin-bottom: 20px; 
+    }
+    .file-drop-area:hover { 
+      background-color: #e9ecef; 
+      border-color: #0a58ca;
+    }
+    .loading { display: none; }
+    #fileList { 
+      max-height: 200px; 
+      overflow-y: auto; 
+      font-size: 0.9em; 
+      color: #6c757d; 
+      margin-bottom: 20px; 
+      padding: 10px;
+      border: 1px solid #dee2e6;
+      border-radius: 5px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <h2 class="mb-2 text-primary fw-bold text-center">PDF Smart Merger</h2>
+    <p class="text-center text-muted mb-4">รวมไฟล์อัตโนมัติ ลบหน้าว่างทิ้ง ประมวลผลเร็วบนเครื่องของคุณเอง</p>
+    
+    <label class="form-label fw-bold">1. เลือกไฟล์ PDF ทั้งหมดที่ต้องการรวม:</label>
+    <div class="file-drop-area" onclick="document.getElementById('fileInput').click()">
+      <h5 class="text-primary mb-2">📥 คลิกเพื่อเลือกไฟล์ PDF</h5>
+      <p class="text-muted mb-0">(เลือกได้ทีละหลายๆ ไฟล์ สามารถลากคลุมรวดเดียว 100 ไฟล์ได้เลย)</p>
+      <input type="file" id="fileInput" accept=".pdf" multiple style="display: none;" onchange="updateFileList()">
+    </div>
+
+    <div id="fileList"></div>
+
+    <button id="btnRun" class="btn btn-primary w-100 py-3 fw-bold fs-5 shadow-sm" onclick="startProcess()" disabled>รวมไฟล์และลบหน้าว่างทันที</button>
+
+    <div id="loader" class="text-center mt-4 loading">
+      <div class="spinner-border text-primary" role="status"></div>
+      <p class="mt-3 fw-bold text-primary" id="progressText">กำลังเตรียมการ...</p>
+      <div class="progress" style="height: 10px;">
+        <div id="progressBar" class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: 0%"></div>
+      </div>
+    </div>
+
+    <div id="result" class="mt-4"></div>
+  </div>
+
+  <script>
+    // ฟังก์ชันอัปเดตรายชื่อไฟล์ที่ถูกเลือกมาแสดงบนหน้าเว็บ
+    function updateFileList() {
+      const input = document.getElementById('fileInput');
+      const fileListDiv = document.getElementById('fileList');
+      const btnRun = document.getElementById('btnRun');
+      
+      if (input.files.length > 0) {
+        // เรียงชื่อไฟล์ตามตัวอักษรเพื่อความชัวร์ว่าต่อกันถูกต้อง
+        const sortedFiles = Array.from(input.files).sort((a, b) => a.name.localeCompare(b.name));
+        
+        let fileNames = sortedFiles.map((f, index) => `${index + 1}. ${f.name}`).join('<br>');
+        fileListDiv.style.display = 'block';
+        fileListDiv.innerHTML = `<b class="text-dark">เลือกมาแล้ว ${input.files.length} ไฟล์:</b><br><br>${fileNames}`;
+        btnRun.disabled = false;
+      } else {
+        fileListDiv.style.display = 'none';
+        fileListDiv.innerHTML = '';
+        btnRun.disabled = true;
+      }
+    }
+
+    // ฟังก์ชันหลักทำงานเมื่อกดปุ่ม "รวมไฟล์"
+    async function startProcess() {
+      const input = document.getElementById('fileInput');
+      // นำไฟล์มาเรียงลำดับชื่อก่อนรวม
+      const files = Array.from(input.files).sort((a, b) => a.name.localeCompare(b.name));
+      
+      if (files.length === 0) return;
+
+      const btnRun = document.getElementById('btnRun');
+      const loader = document.getElementById('loader');
+      const resultDiv = document.getElementById('result');
+      const progressText = document.getElementById('progressText');
+      const progressBar = document.getElementById('progressBar');
+
+      // ปรับหน้าจอเข้าโหมดโหลดดิง
+      btnRun.disabled = true;
+      loader.style.display = 'block';
+      resultDiv.innerHTML = '';
+
+      try {
+        // สร้าง PDF ไฟล์ใหม่ว่างๆ เพื่อรอรับข้อมูล
+        const mergedPdf = await PDFLib.PDFDocument.create();
+        let processedCount = 0;
+
+        // วนลูปอ่านไฟล์ที่ผู้ใช้เลือกทีละไฟล์
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          
+          // อัปเดตสถานะความคืบหน้าบนหน้าจอ
+          const percent = Math.round(((i + 1) / files.length) * 100);
+          progressText.innerText = `กำลังประมวลผลไฟล์ที่ ${i + 1} จาก ${files.length} (${percent}%)`;
+          progressBar.style.width = `${percent}%`;
+
+          // อ่านไฟล์เป็น ArrayBuffer (ข้อมูลไบนารีดิบ)
+          const arrayBuffer = await file.arrayBuffer();
+          const pdfDoc = await PDFLib.PDFDocument.load(arrayBuffer);
+          const pageCount = pdfDoc.getPageCount();
+
+          let pagesToCopy = [];
+          
+          // --- Logic อัจฉริยะ (ตรวจสอบและลบหน้า) ---
+          if (pageCount === 2) {
+            // ถ้ามี 2 หน้า: เก็บทั้งหน้า 1 และ 2 (Index 0, 1)
+            pagesToCopy = [0, 1];
+          } else if (pageCount === 3) {
+            // ถ้ามี 3 หน้า: เก็บหน้า 1 และ 3 ข้ามหน้าที่ 2 ที่เป็นกรอบเปล่า (Index 0, 2)
+            pagesToCopy = [0, 2];
+          } else {
+            // กรณีอื่นๆ (ถ้ามี): ดึงมาทั้งหมดเพื่อความปลอดภัย
+            pagesToCopy = Array.from({length: pageCount}, (_, idx) => idx);
+          }
+
+          // คัดลอกหน้าที่เลือกไว้ แล้วเอาไปแปะในไฟล์รวม
+          const copiedPages = await mergedPdf.copyPages(pdfDoc, pagesToCopy);
+          copiedPages.forEach(p => mergedPdf.addPage(p));
+          
+          processedCount++;
+          
+          // คืนหน่วยความจำบางส่วน (ให้เบราว์เซอร์จัดการ Garbage Collection ได้ง่ายขึ้น)
+          await new Promise(resolve => setTimeout(resolve, 5)); 
+        }
+
+        // เมื่อรวมทุกไฟล์เสร็จแล้ว ให้บันทึกเป็นไฟล์ PDF ก้อนเดียว
+        progressText.innerText = 'กำลังสร้างไฟล์ผลลัพธ์เพื่อดาวน์โหลด...';
+        const finalPdfBytes = await mergedPdf.save();
+        
+        // สร้าง Blob เพื่อให้เบราว์เซอร์ดาวน์โหลดไฟล์ลงเครื่อง
+        const blob = new Blob([finalPdfBytes], { type: 'application/pdf' });
+        const downloadUrl = URL.createObjectURL(blob);
+        
+        // สร้างชื่อไฟล์พร้อมวันที่และเวลา
+        const dateStr = new Date().toISOString().replace(/:/g, '-').split('.')[0];
+        const fileName = `Merged_Result_${dateStr}.pdf`;
+
+        // สั่งให้เบราว์เซอร์เด้งหน้าต่างดาวน์โหลดไฟล์อัตโนมัติ
+        const downloadLink = document.createElement('a');
+        downloadLink.href = downloadUrl;
+        downloadLink.download = fileName;
+        document.body.appendChild(downloadLink);
+        downloadLink.click();
+        document.body.removeChild(downloadLink);
+
+        // แสดงผลลัพธ์สำเร็จบนหน้าเว็บ
+        loader.style.display = 'none';
+        resultDiv.innerHTML = `
+          <div class="alert alert-success text-center shadow-sm">
+            <h4 class="mb-3">🎉 รวมไฟล์เสร็จสมบูรณ์!</h4>
+            <p class="mb-1">ประมวลผลและรวมไปทั้งหมด <b>${processedCount} ไฟล์</b></p>
+            <hr>
+            <p class="mb-3 small text-muted">ไฟล์ <b>${fileName}</b> ได้ถูกดาวน์โหลดลงเครื่องของคุณเรียบร้อยแล้ว<br>(ลองเช็กในแอปไฟล์ หรือโฟลเดอร์ Downloads ดูครับ)</p>
+            <button class="btn btn-outline-success btn-sm" onclick="location.reload()">เริ่มทำชุดใหม่</button>
+          </div>
+        `;
+
+      } catch (error) {
+        // กรณีเกิดข้อผิดพลาด
+        loader.style.display = 'none';
+        resultDiv.innerHTML = `
+          <div class="alert alert-danger shadow-sm">
+            <b>❌ เกิดข้อผิดพลาด:</b> ${error.message}<br>
+            <small class="text-muted">ลองรีเฟรชหน้าเว็บแล้วทำใหม่อีกครั้งครับ</small>
+          </div>
+        `;
+        btnRun.disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
